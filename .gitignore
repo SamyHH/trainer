@@ -1,4 +1,9 @@
+###ADDED MANUALLY###
 raw_data/
+.env
+
+###ADDED WITH THE GIT CREATION###
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
