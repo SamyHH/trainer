@@ -125,9 +125,6 @@ def fetch_landmarks_csv(video_base_path: str, world_landmarks=False):
     # Close the CSV file
     print(f"Landmark data extraction completed. Data saved in {output_csv}")
 
-def fetch_landmarks_df(video_base_path: str, world_landmarks=False):
-    pass
-
 def rename_columns(col_name):
     '''for internal use only'''
     match = re.match(r"landmark_(\d+)", col_name)
@@ -230,3 +227,177 @@ def create_3d_angles_df(df, joints):
     df = df.loc[:, ~df.columns.str.endswith('_3D')]
 
     return pd.concat((df, angle_df), axis = 1)
+
+import numpy as np
+
+def transform_landmarks_to_custom_cs(landmarks):
+    """
+    Transforms a set of landmarks into a custom coordinate system defined by the hips and shoulders.
+
+    Parameters:
+    - landmarks (list of Landmark): A list of Landmark objects representing the pose landmarks.
+
+    Returns:
+    - transformed_landmarks (list of np.array): A list of transformed 3D landmarks, each represented as a numpy array.
+    """
+    # Extract the points for left hip, right hip, left shoulder, and right shoulder
+    left_hip = np.array([landmarks[23].x, landmarks[23].y, landmarks[23].z])
+    right_hip = np.array([landmarks[24].x, landmarks[24].y, landmarks[24].z])
+    left_shoulder = np.array([landmarks[11].x, landmarks[11].y, landmarks[11].z])
+    right_shoulder = np.array([landmarks[12].x, landmarks[12].y, landmarks[12].z])
+
+    # Calculate the origin as the midpoint of the hips
+    origin = (left_hip + right_hip) / 2
+
+    # Define x-axis as the vector from left hip to right hip
+    x_axis = right_hip - left_hip
+    x_axis /= np.linalg.norm(x_axis)  # Normalize to make it a unit vector
+
+    # Define y-axis as the vector from hips midpoint to shoulders midpoint
+    shoulder_midpoint = (left_shoulder + right_shoulder) / 2
+    y_axis = shoulder_midpoint - origin
+    y_axis /= np.linalg.norm(y_axis)  # Normalize to make it a unit vector
+
+    # Define z-axis as the cross product of x and y axes
+    z_axis = np.cross(x_axis, y_axis)
+    z_axis /= np.linalg.norm(z_axis)  # Normalize to make it a unit vector
+
+    # Recalculate y-axis to ensure orthogonality if needed (cross product of z and x)
+    y_axis = np.cross(z_axis, x_axis)
+    y_axis /= np.linalg.norm(y_axis)
+
+    # Construct rotation matrix using x, y, z axes as columns
+    rotation_matrix = np.array([x_axis, y_axis, z_axis]).T  # Each column represents a new axis in the original space
+
+    # Transform all landmarks to the new coordinate system
+    transformed_landmarks = []
+    for landmark in landmarks:
+        point = np.array([landmark.x, landmark.y, landmark.z])
+
+        # Translate the point to the new origin
+        translated_point = point - origin
+
+        # Rotate the translated point using the rotation matrix
+        transformed_point = np.dot(rotation_matrix, translated_point)
+
+        # Add the transformed point to the list
+        transformed_landmarks.append(transformed_point)
+
+    return transformed_landmarks
+
+
+def fetch_transformed_landmarks_csv(video_base_path: str, world_landmarks=False):
+    """
+    Extracts pose landmarks from video files, applies a custom transformation, and saves them to a CSV file.
+
+    Parameters:
+    - video_base_path (str): Path to the base directory containing subdirectories of videos. Each subdirectory
+                             should contain videos of a specific exercise, and the subdirectory name is used
+                             as the exercise label.
+    - world_landmarks (bool): If True, the function extracts 3D world landmarks (camera-space coordinates).
+                              If False, it extracts 2D pose landmarks.
+
+    Description:
+    - This function processes videos from a given folder structure, where each subfolder represents a different exercise type.
+    - It reads each video frame-by-frame using OpenCV and applies Mediapipe Pose to extract pose landmarks.
+    - Extracted landmarks are then transformed into a custom coordinate system defined by the positions of the hips
+      and the midpoint of the shoulders.
+    - The transformed landmark data is saved as a CSV file, where each row corresponds to one frame of a video, containing
+      the transformed x, y, z coordinates of each landmark.
+
+    CSV Output:
+    - The output CSV file contains columns with the following structure:
+      ["exercise", "video_name", "frame_number", "landmark_0_x", "landmark_0_y", "landmark_0_z", ..., "landmark_32_x", "landmark_32_y", "landmark_32_z"]
+
+    Notes:
+    - The output CSV file will be named either "transformed_world_landmarks_data.csv" or "transformed_landmarks_data.csv"
+      depending on the value of `world_landmarks`.
+    - It processes only files with extensions: .mp4, .avi, .mov, .mkv.
+
+    Example Usage:
+    ```python
+    video_base_path = "path/to/your/videos"
+    fetch_transformed_landmarks_csv(video_base_path)
+    ```
+
+    """
+    # List of paths containing video files
+    list_of_paths = os.listdir(video_base_path)
+
+    # Output CSV file
+    output_csv = "transformed_world_landmarks_data.csv" if world_landmarks else "transformed_landmarks_data.csv"
+
+    # Open the CSV file for writing
+    with open(output_csv, mode='w', newline='') as csv_file:
+        # Create a CSV writer object
+        csv_writer = csv.writer(csv_file)
+
+        # Write the header row
+        headers = ["exercise", "video_name", "frame_number"]
+        for i in range(33):  # Assuming 33 landmarks from MediaPipe Pose
+            headers.extend([f"landmark_{i}_x", f"landmark_{i}_y", f"landmark_{i}_z"])
+        csv_writer.writerow(headers)
+
+        # Iterate through all paths
+        for path in list_of_paths:
+            exercise_name = os.path.basename(path)  # Get the folder name as the exercise name
+            print(f"Starting folder {exercise_name}")
+            path = os.path.join(video_base_path, path)
+
+            # Iterate through all files in the current path
+            for video_name in os.listdir(path):
+                print(f"Extracting and transforming landmarks for video {video_name}")
+                video_path = os.path.join(path, video_name)
+
+                # Ensure the file is a video by checking the extension
+                if not video_name.lower().endswith(('.mp4', '.avi', '.mov', '.mkv')):
+                    continue
+
+                # Open the video file using OpenCV
+                cap = cv2.VideoCapture(video_path)
+                frame_number = 0
+
+                while cap.isOpened():
+                    ret, frame = cap.read()
+                    if not ret:
+                        break
+
+                    # Convert the frame to RGB for Mediapipe processing
+                    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    results = pose.process(frame_rgb)
+
+                    # If landmarks are detected, save them to the CSV
+                    if world_landmarks and results.pose_world_landmarks:
+                        landmarks = [Landmark(l.x, l.y, l.z) for l in results.pose_world_landmarks.landmark]
+
+                        # Transform the landmarks into the custom coordinate system
+                        transformed_landmarks = transform_landmarks_to_custom_cs(landmarks)
+
+                        # Write transformed landmarks to the CSV
+                        row = [exercise_name, video_name, frame_number]
+                        for landmark in transformed_landmarks:
+                            row.extend([landmark[0], landmark[1], landmark[2]])
+                        csv_writer.writerow(row)
+
+                    elif results.pose_landmarks:
+                        landmarks = [Landmark(l.x, l.y, l.z) for l in results.pose_landmarks.landmark]
+
+                        # Transform the landmarks into the custom coordinate system
+                        transformed_landmarks = transform_landmarks_to_custom_cs(landmarks)
+
+                        # Write transformed landmarks to the CSV
+                        row = [exercise_name, video_name, frame_number]
+                        for landmark in transformed_landmarks:
+                            row.extend([landmark[0], landmark[1], landmark[2]])
+                        csv_writer.writerow(row)
+
+                    frame_number += 1
+
+                # Release the video capture object for the current video
+                cap.release()
+
+    print(f"Landmark extraction and transformation completed. Data saved in {output_csv}")
+
+# Example usage
+video_base_path = "path/to/your/videos"  # Replace with the actual path to your videos
+fetch_transformed_landmarks_csv(video_base_path)
