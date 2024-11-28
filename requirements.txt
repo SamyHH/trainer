@@ -132,7 +132,6 @@ tensorflow-macos==2.16.2; sys_platform == 'darwin' and 'ARM' in platform_version
 tensorflow==2.16.2; sys_platform == 'darwin' and 'ARM' not in platform_version # Mac Intel chips
 tensorflow==2.16.2; sys_platform != 'darwin' # Windows & Ubuntu Intel chips
 tensorflow-io-gcs-filesystem==0.37.1
-#tensorflow-macos==2.16.2 #we are installing this on codes above
 termcolor==2.5.0
 terminado==0.18.1
 threadpoolctl==3.5.0
