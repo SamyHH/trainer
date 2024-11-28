@@ -1,11 +1,12 @@
+import math
 import cv2
 import mediapipe as mp
 import streamlit as st
 import numpy as np
 from mediapipe.framework.formats.landmark_pb2 import Landmark, LandmarkList
 from tensorflow.keras.models import load_model
-import math
 
+# Function to calculate the distances
 def calculate_distance(point1, point2):
     """
     Calculate the Euclidean distance between two 3D points.
