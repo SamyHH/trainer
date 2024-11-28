@@ -196,7 +196,6 @@ def create_3d_angles_df(df, joints):
     If point3 is provided, the vectors will be calculated as:
     vec1 = point2 - point1
     vec2 = point3 - point1
-    Otherwise, it calculates the angle between the origin and point1 and point2.
 
     Returns:
     - angle: the angle in degrees between the two vectors.
