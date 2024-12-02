@@ -1,0 +1,9 @@
+#Google cloud
+google-cloud-storage==2.18.2
+# API
+fastapi==0.115.5    # API framework
+pytz==2024.2       # time zone management
+uvicorn==0.32.1        # web server
+# tests
+httpx==0.27.2       # HTTP client
+pytest-asyncio==0.24.0  # asynchronous I/O support for pytest
