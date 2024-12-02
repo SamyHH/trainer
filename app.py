@@ -6,7 +6,68 @@ import numpy as np
 from mediapipe.framework.formats.landmark_pb2 import Landmark, LandmarkList
 from tensorflow.keras.models import load_model
 
-# Function to calculate the distances
+class RepetitionCounter:
+    def __init__(self, landmark_idx, direction_axis='y', threshold=0.1, min_threshold=None, max_threshold=None):
+        """
+        A class to count repetitions based on movement along a specific axis.
+
+        Args:
+            landmark_idx (int): The index of the landmark to track.
+            direction_axis (str): The axis along which to track movement ('x', 'y', 'z').
+            threshold (float): The threshold value to determine significant movement.
+            min_threshold (float): The lower threshold for determining the movement bottom.
+            max_threshold (float): The upper threshold for determining the movement top.
+        """
+        self.landmark_idx = landmark_idx
+        if min_threshold == None and max_threshold == None:
+            self.min_threshold = threshold
+            self.max_threshold = threshold
+        else:
+            self.min_threshold = min_threshold
+            self.max_threshold = max_threshold
+        self.direction_axis = direction_axis
+        self.previous_state = None
+        self.counter = 0
+
+    def update(self, landmarks):
+        """
+        Update counter based on the movement of the given landmark.
+
+        Args:
+            landmarks (list): A list of landmark coordinates from the pose.
+        """
+        if not landmarks or self.landmark_idx >= len(landmarks):
+            return
+
+        # Get the coordinate value along the specified axis
+        if self.direction_axis == 'y':
+            current_value = landmarks[self.landmark_idx].y
+        elif self.direction_axis == 'x':
+            current_value = landmarks[self.landmark_idx].x
+        elif self.direction_axis == 'z':
+            current_value = landmarks[self.landmark_idx].z
+        else:
+            return
+
+        # Track state (e.g., 'up' or 'down') based on y-movement and threshold
+        if current_value < self.max_threshold:  # Going down
+            if self.previous_state != 'down':
+                self.previous_state = 'down'
+        elif current_value > self.min_threshold:  # Going up
+            if self.previous_state == 'down':
+                self.previous_state = 'up'
+                self.counter += 1  # Increment repetition count when standing back up
+
+    def get_count(self):
+        """
+        Get the current count of repetitions.
+
+        Returns:
+            int: The number of complete repetitions detected.
+        """
+        return self.counter
+
+
 def calculate_distance(point1, point2):
     """
     Calculate the Euclidean distance between two 3D points.
@@ -87,7 +148,7 @@ def calculate_errors(world_landmarks, predicted_frame, landmark_idx, error_thres
     return errors, error_indices
 
 
-def display_feedback(frame, errors, error_threshold):
+def display_feedback(frame, errors, error_threshold, counter):
     """
     Render feedback on a video frame based on the calculated errors and performance metrics.
 
@@ -95,6 +156,7 @@ def display_feedback(frame, errors, error_threshold):
         frame (ndarray): The current video frame.
         errors (list): List of error values for the landmarks.
         error_threshold (float): The maximum permissible error for landmarks to be considered correct.
+        counter: Repitition Counter
 
     Feedback displayed includes:
         - "Correct Form" if all errors are below the threshold, otherwise "Incorrect Form".
@@ -108,11 +170,27 @@ def display_feedback(frame, errors, error_threshold):
         feedback_text = "Correct Form"
     else:
         feedback_text = "Incorrect Form"
-    performance_text = f"Performance Score: {int(performance_score)}%"
+    performance_text = f"Score: {int(performance_score)}%"
 
-    cv2.putText(frame, feedback_text, (50, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
-    cv2.putText(frame, performance_text, (50, 150), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+    #cv2.putText(frame, feedback_text, (50, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+    cv2.putText(frame, performance_text, (50, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
 
+    # Counter
+    height, width, _ = frame.shape  # Get dimensions of the image
+
+    # Define the rectangle's top-right position
+    top_right_x = width - 150  # Adjust width to place the rectangle in the top-right corner
+    top_right_y = 0  # Y-coordinate remains at the top
+
+    # Draw the rectangle in the top-right corner
+    cv2.rectangle(frame, (top_right_x, top_right_y), (width, 73), (245, 117, 16), -1)
+
+    # Rep data
+    cv2.putText(frame, 'REPS', (top_right_x,top_right_y+20),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,0,0), 1, cv2.LINE_AA)
+    cv2.putText(frame, str(counter),
+                (top_right_x,top_right_y + 70),
+                cv2.FONT_HERSHEY_SIMPLEX, 2, (255,255,255), 2, cv2.LINE_AA)
 
 def draw_landmarks(frame, results, landmark_idx, connections_idx, index_mapping, error_indices=[]):
     """
@@ -226,17 +304,23 @@ def get_exercise_data(exercise_id):
         1: {
             'Name': 'Barbell Biceps Curl',
             'Landmarks': [11, 12, 13, 14, 15, 16, 23, 24],
-            'ModelID': "barbell_biceps_curl"
+            'ModelID': "barbell_biceps_curl",
+            'Min_Threshold': -0.15,
+            'Max_Threshold': -0.3
         },
         2: {
             'Name': 'Squats',
             'Landmarks': [11, 12, 23, 24, 25, 26, 27, 28],
-            'ModelID': "squats"
+            'ModelID': "squats",
+            'Min_Threshold': 0.6,
+            'Max_Threshold': 0.6
         },
         3: {
             'Name': 'Deadlift',
             'Landmarks': [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28],
-            'ModelID': "deadlift"
+            'ModelID': "deadlift",
+            'Min_Threshold': 0.6,
+            'Max_Threshold': 0.6
         }
     }
 
@@ -260,6 +344,93 @@ def get_exercise_data(exercise_id):
             exercise_data['Model'] = None
 
     return exercise_data
+
+def create_predicted_landmarks(landmarks, world_landmarks, y_predict, landmark_indices):
+    """
+    Create a new set of landmarks using the predicted coordinates.
+
+    Args:
+        landmarks (LandmarkList): the original landmarks.
+        world_landmarks (LandmarkList): The original world landmarks.
+        y_predict (array): The predicted coordinates from the model.
+        landmark_indices (list): A list of the landmark indices to update.
+
+    Returns:
+        LandmarkList: A new set of landmarks with the predicted positions.
+    """
+    # Create a new LandmarkList object for the predicted landmarks
+    predicted_landmarks = LandmarkList()
+
+    # Loop through the given landmark indices and create new landmarks
+    for i, idx in enumerate(landmark_indices):
+        # Extract corresponding predicted coordinates
+        predicted_coords = y_predict[i * 3: (i + 1) * 3]
+        actual_coords = [landmarks[idx].x, landmarks[idx].y, landmarks[idx].z]
+        world_coords = [world_landmarks[idx].x, world_landmarks[idx].y, world_landmarks[idx].z]
+
+        # Create a new Landmark object for the predicted pose
+        predicted_landmark = Landmark()
+
+        # Calculate the direction vector from world to predicted coordinates
+        direction_vector = predicted_coords - world_coords
+
+        # Scale this vector to be added to actual_coords, optionally apply a scaling factor
+        predicted_landmark_coords = actual_coords + direction_vector
+
+        # Set the predicted values for each coordinate
+        predicted_landmark.x = predicted_landmark_coords[0]
+        predicted_landmark.y = predicted_landmark_coords[1]
+        predicted_landmark.z = predicted_landmark_coords[2]
+
+        # # Set the predicted values for each coordinate (handle division by zero)
+        # predicted_landmark.x = actual_coords[0] * (predicted_coords[0] / world_coords[0]) if world_coords[0] != 0 else 0
+        # predicted_landmark.y = actual_coords[1] * (predicted_coords[1] / world_coords[1]) if world_coords[1] != 0 else 0
+        # predicted_landmark.z = actual_coords[2] * (predicted_coords[2] / world_coords[2]) if world_coords[2] != 0 else 0
+
+        # Append the new predicted landmark to the predicted_landmarks list
+        predicted_landmarks.landmark.append(predicted_landmark)
+
+    return predicted_landmarks
+
+
+def draw_predicted_landmarks(frame, results, y_predict, landmark_indices, connections_idx):
+    """
+    Generate and draw predicted landmarks on the video frame.
+
+    Args:
+        frame (ndarray): The video frame to annotate.
+        results (object): Pose estimation results containing landmarks.
+        y_predict (array): The predicted coordinates from the model.
+        landmark_indices (list): Indices of landmarks to update.
+        connections_idx (list): Connections between the specified landmarks.
+
+    The function first creates a new set of predicted landmarks using the predicted model outputs,
+    and then draws them on the given frame using MediaPipe utilities.
+    """
+
+    # Get Landmarks and World Landmarks
+    landmarks = results.pose_landmarks.landmark
+    world_landmarks = results.pose_world_landmarks.landmark
+
+    # Initialize Mediapipe drawing utilities
+    mp_drawing = mp.solutions.drawing_utils
+
+    # Create the predicted landmarks using the provided function
+    predicted_landmarks = create_predicted_landmarks(landmarks, world_landmarks, y_predict, landmark_indices)
+
+    # Define drawing specs for predicted landmarks
+    predicted_landmark_spec = mp_drawing.DrawingSpec(color=(255, 255, 255), thickness=1, circle_radius=2)
+    predicted_connection_spec = mp_drawing.DrawingSpec(color=(255, 255, 255), thickness=1)
+
+    # Draw the predicted landmarks on the frame
+    mp_drawing.draw_landmarks(
+        frame,
+        predicted_landmarks,  # The newly created predicted landmarks list
+        connections_idx,      # Draw only connections specific to the landmarks
+        landmark_drawing_spec=predicted_landmark_spec,  # Drawing specs for landmarks
+        connection_drawing_spec=predicted_connection_spec  # Drawing specs for connections
+    )
+
 
 def start_exercise(idx=1):
     """
@@ -321,6 +492,7 @@ def start_exercise(idx=1):
     SEQUENCE_LENGTH = 10
     ERROR_THRESHOLD = 0.10
     VISIBILITY_THRESHOLD = 0.5
+    DRAW_PREDICTED_LM = True
 
     # Variables
     current_sequence = []
@@ -333,6 +505,13 @@ def start_exercise(idx=1):
     model = exercise_data['Model']
     index_mapping = exercise_data['IndexMapping']
 
+    # Create Repition Counter
+    rep_counter = RepetitionCounter(
+        landmark_idx=15,
+        min_threshold=exercise_data['Min_Threshold'],
+        max_threshold=exercise_data['Max_Threshold'],
+        direction_axis='y')
+
     # Initialize MediaPipe Pose solution
     mp_pose = mp.solutions.pose
     pose = mp_pose.Pose(static_image_mode=False,
@@ -342,9 +521,6 @@ def start_exercise(idx=1):
                         min_detection_confidence=0.5,
                         min_tracking_confidence=0.5)
 
-    # Initialize Mediapipe drawing utilities
-    mp_drawing = mp.solutions.drawing_utils
-
     cap = cv2.VideoCapture(0)
 
     while cap.isOpened():
@@ -353,6 +529,7 @@ def start_exercise(idx=1):
         if not ret:
             break
 
+        frame = cv2.flip(frame, 1)  # Flip around the vertical axis
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         results = pose.process(frame_rgb)
 
@@ -370,9 +547,15 @@ def start_exercise(idx=1):
                     sequence_array = np.expand_dims(np.array(current_sequence), axis=0)
                     predicted_frame = model.predict(sequence_array, verbose=0)[0]
                     current_sequence.pop(0)
-
+                    # Update Counter
+                    rep_counter.update(world_landmarks)
+                    # Calculate Error
                     errors, error_indices = calculate_errors(world_landmarks, predicted_frame, landmark_idx, ERROR_THRESHOLD)
-                    display_feedback(frame, errors, error_threshold=ERROR_THRESHOLD)
+                    # Show Feedback to the User
+                    display_feedback(frame, errors, error_threshold=ERROR_THRESHOLD, counter=rep_counter.get_count())
+                    # Draw predicted Landmarks
+                    if DRAW_PREDICTED_LM:
+                        draw_predicted_landmarks(frame, results, predicted_frame, landmark_idx, connections_idx)
             else:
                 cv2.putText(frame, "Adjust Position, joints not visible", (50, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
 
@@ -384,13 +567,6 @@ def start_exercise(idx=1):
 
         # Display the frame in the Streamlit app
         stframe.image(frame, channels='RGB', use_container_width=True)
-
-        if cv2.waitKey(10) & 0xFF == ord('q'):
-            break
-
-    cap.release()
-    cv2.destroyAllWindows()
-    cv2.waitKey(1)
 
 
 # Streamlit App Implementation
