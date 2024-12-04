@@ -363,7 +363,12 @@ class ExerciseAnalyzer:
             exercise_data['IndexMapping'] = {exercise_data['Landmarks'][i]: new_index_list[i] for i in range(len(exercise_data['Landmarks']))}
 
             # Load the model only when this function is called
-            model_path = f"./raw_data/model/{exercise_data['ModelID']}.keras"
+            # Resolve the script's base directory (top-level directory of your project)
+            base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            print(base_dir)
+            # Construct the model path relative to the script's location
+            model_path = os.path.join(base_dir, "model", f"{exercise_data['ModelID']}.keras")
+
             try:
                 model = load_model(model_path)
                 exercise_data['Model'] = model
