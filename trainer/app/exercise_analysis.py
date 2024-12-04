@@ -365,7 +365,6 @@ class ExerciseAnalyzer:
             # Load the model only when this function is called
             # Resolve the script's base directory (top-level directory of your project)
             base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            print(base_dir)
             # Construct the model path relative to the script's location
             model_path = os.path.join(base_dir, "model", f"{exercise_data['ModelID']}.keras")
 
