@@ -3,6 +3,7 @@ raw_data/
 .env
 .env.yaml
 .DS_Store
+.streamlit/
 
 ###ADDED WITH THE GIT CREATION###
 
