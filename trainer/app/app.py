@@ -1,15 +1,9 @@
 from trainer.app.exercise_analysis import ExerciseAnalyzer
-from trainer.app.utils import process_uploaded_video, process_webcam_video
+from trainer.app.utils import process_uploaded_video, process_webcam_video, streamlit_display_callback
 import streamlit as st
 import tempfile
 import os
 import uuid
-
-def streamlit_display_callback(frame, placeholder):
-    """
-    A Streamlit-specific callback to display video frames.
-    """
-    placeholder.image(frame, channels="RGB")
 
 
 # Initialize session state flags
